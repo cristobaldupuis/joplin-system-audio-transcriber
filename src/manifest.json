@@ -1,0 +1,17 @@
+{
+	"manifest_version": 1,
+	"id": "io.github.cristobaldupuis.system-audio-transcriber",
+	"app_min_version": "3.0",
+	"version": "0.1.0",
+	"name": "System Audio Transcriber",
+	"description": "macOS only. Records system audio + microphone, transcribes locally with whisper.cpp, and inserts the transcript at the cursor.",
+	"author": "Cristobal Dupuis",
+	"homepage_url": "https://github.com/cristobaldupuis/joplin-system-audio-transcriber",
+	"repository_url": "https://github.com/cristobaldupuis/joplin-system-audio-transcriber",
+	"keywords": ["transcription", "whisper", "audio", "meeting", "macos"],
+	"categories": ["productivity"],
+	"platforms": ["desktop"],
+	"screenshots": [],
+	"icons": {},
+	"promo_tile": {}
+}

@@ -1,0 +1,14 @@
+dist/
+node_modules/
+publish/
+*.md
+!README.md
+!CONTRIBUTING.md
+!helper/**/*.md
+/*.jpl
+
+# Built Swift helper (produced by helper/build.sh or CI; never committed)
+src/bin/
+helper/.build/
+release/
+.DS_Store
