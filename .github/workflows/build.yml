@@ -1,0 +1,68 @@
+name: Build
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write # needed to create the release on tag pushes
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check tag matches manifest version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          MANIFEST_VERSION=$(node -p "require('./src/manifest.json').version")
+          PACKAGE_VERSION=$(node -p "require('./package.json').version")
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          if [ "$TAG_VERSION" != "$MANIFEST_VERSION" ] || [ "$TAG_VERSION" != "$PACKAGE_VERSION" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match manifest ($MANIFEST_VERSION) / package.json ($PACKAGE_VERSION)"
+            exit 1
+          fi
+
+      - name: Show toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+
+      - name: Build universal sat-helper
+        run: bash helper/build.sh
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Build plugin (.jpl with bundled helper)
+        run: |
+          npm ci --ignore-scripts
+          npm run typecheck
+          npm run dist
+          # Fail if the helper didn't make it into the archive.
+          tar -tf publish/*.jpl | tee /dev/stderr | grep -qx 'bin/sat-helper'
+
+      - name: Package standalone helper
+        run: |
+          mkdir -p release
+          ditto -c -k --keepParent src/bin/sat-helper release/sat-helper-macos-universal.zip
+          cp publish/*.jpl release/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: system-audio-transcriber
+          path: release/*
+
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release/*
+          generate_release_notes: true
