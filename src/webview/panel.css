@@ -20,6 +20,7 @@
 	background: var(--joplin-background-color3);
 	color: var(--joplin-color);
 }
+.sat-buttons { display: flex; gap: 6px; flex-wrap: wrap; }
 .sat-btn:disabled { opacity: 0.5; cursor: default; }
 .sat-stop { border-color: #e5484d; }
 .sat-note { opacity: 0.8; margin: 10px 0 0; }

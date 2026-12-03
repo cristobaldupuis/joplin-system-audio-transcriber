@@ -8,32 +8,33 @@ Record **system audio + your microphone** together, for example both sides of a 
 
 - macOS 13 Ventura or later (Apple Silicon or Intel)
 - Joplin desktop 3.x
-- whisper.cpp's `whisper-cli` and a ggml model:
 
-  ```bash
-  brew install whisper-cpp
-  ```
+You don't need Homebrew or Terminal. The plugin ships with everything it runs:
 
-  ```bash
-  mkdir -p ~/models && curl -L -o ~/models/ggml-base.en.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin
-  ```
+- `sat-helper` captures the audio.
+- `whisper-cli` from [whisper.cpp](https://github.com/ggml-org/whisper.cpp) transcribes it. On Apple Silicon it uses the GPU through Metal.
 
-  `base.en` is fast and fine for English. Use `ggml-small.bin` or `ggml-medium.bin` for other languages or better accuracy.
+The Whisper model is downloaded automatically the first time you record.
 
 ## Install
 
 1. Download `io.github.cristobaldupuis.system-audio-transcriber.jpl` from the [latest release](https://github.com/cristobaldupuis/joplin-system-audio-transcriber/releases/latest).
 2. In Joplin, open **Joplin → Settings → Plugins**, click the gear icon, choose **Install from file**, and pick the `.jpl`. Restart Joplin.
-3. Open **Settings → System Audio Transcriber** and set:
-   - **whisper-cli path**: `/opt/homebrew/bin/whisper-cli` on Apple Silicon, `/usr/local/bin/whisper-cli` on Intel
-   - **Whisper model path**: e.g. `~/models/ggml-base.en.bin`
-   - **Language**: `auto`, or a code such as `en` or `es`
-
-The `.jpl` already contains the audio capture helper (`sat-helper`, a universal binary). Nothing else needs to be installed.
+3. Optional: in **Settings → System Audio Transcriber**, pick a **Whisper model** and a **Language**.
+   - The default is *Base, multilingual* (142 MB) with automatic language detection.
+   - *Large v3 Turbo* gives the best accuracy on Apple Silicon.
 
 ## Usage
 
-Open a note, put the cursor where the transcript should go, then choose **Tools → Start/Stop Recording**. A small panel shows the recording state and a timer, and has a Start/Stop button. Stopping the recording transcribes it and inserts the text at the cursor. If no note is open, the transcript is saved as a new note.
+1. Open a note and put the cursor where the transcript should go.
+2. Choose **Tools → Start/Stop Recording**. A small panel shows the recording state and a timer, and has a Start/Stop button.
+3. The first time you record with a model, the model downloads in the background while you record. The panel shows its progress.
+4. Stop the recording. The audio is transcribed (the panel shows progress) and the text is inserted:
+   - at the cursor, if the note you started in is still open;
+   - appended to the end of that note, if you've switched to another note;
+   - as a new note, if no note was open when you started.
+
+If transcription fails, for example because the model download was interrupted, the recording is kept and the panel offers **Retry transcription**.
 
 You can bind a shortcut to the command in **Settings → Keyboard Shortcuts**. To bring the panel back, use **Tools → Show/Hide Transcriber Panel**.
 
@@ -58,7 +59,8 @@ Two caveats:
 ## Troubleshooting
 
 - **Dev console.** Open Help → Toggle Development Tools. The helper's stderr is included in any error the panel shows.
-- **"whisper-cli not found".** Run `which whisper-cli` in Terminal and paste the result into settings.
+- **Model download fails.** You may be offline, or a firewall may block huggingface.co. You can download the model by hand from [huggingface.co/ggerganov/whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp/tree/main) and point **Settings → Advanced → Custom model file** at it.
+- **Use your own whisper.cpp build.** Set **Custom whisper-cli** in the advanced settings, e.g. `/opt/homebrew/bin/whisper-cli`.
 - **Blocked by Gatekeeper.** The `.jpl` is extracted by Joplin, so this normally doesn't happen. If you downloaded `sat-helper` separately, run `xattr -d com.apple.quarantine /path/to/sat-helper`.
 - **Run the helper by hand.** Run `/path/to/sat-helper /tmp/test.wav`, wait for `READY`, press Ctrl-C, then play `/tmp/test.wav`.
 
@@ -70,7 +72,7 @@ Joplin plugin (TypeScript)                 sat-helper (Swift, /helper)
 Start  → spawn sat-helper out.wav  ─────▶  ScreenCaptureKit  → system audio ┐
          wait for "READY" on stdout        AVAudioEngine     → microphone   ├→ 16 kHz mono tracks
 Stop   → SIGINT                    ─────▶  mix tracks → out.wav → "DONE", exit 0
-       → whisper-cli -m model -f out.wav -otxt
+       → whisper-cli -m model -f out.wav -otxt   (bundled; model auto-downloaded)
        → insertText at cursor
 ```
 
@@ -90,19 +92,31 @@ npm run dist
 
 `npm run dist` builds `publish/*.jpl`. It bundles `src/bin/sat-helper` if that file exists.
 
-To build the Swift helper, you need a Mac with Xcode or the Command Line Tools:
+To build the native binaries, you need a Mac with Xcode or the Command Line Tools, plus cmake:
 
 ```bash
 npm run build:helper
 ```
 
-This produces a universal, ad-hoc signed `src/bin/sat-helper`. You can also point **Settings → Advanced → Capture helper path override** at any locally built binary.
+```bash
+bash helper/build-whisper.sh
+```
+
+The first command produces `src/bin/sat-helper`. The second builds a pinned whisper.cpp release into `src/bin/whisper-cli`. Both are universal and ad-hoc signed. Without the bundled whisper-cli, the plugin falls back to a Homebrew install if it finds one. You can also point **Settings → Advanced → Custom capture helper** at any locally built `sat-helper`.
 
 To load your build in Joplin, go to Settings → Plugins → Advanced → **Development plugins** and add this repository's folder.
 
 ### CI / releases
 
-`.github/workflows/build.yml` runs on `macos-latest` for every push. It builds the universal helper, builds the `.jpl` with the helper bundled, and uploads both as workflow artifacts. Pushing a `v*` tag also creates a GitHub release with both files attached. The tag must match the version in `src/manifest.json` and `package.json`:
+`.github/workflows/build.yml` runs on `macos-latest` for every push. It:
+
+1. Builds both universal binaries.
+2. Builds the `.jpl` with the binaries bundled.
+3. Runs smoke tests:
+   - `sat-helper` argument handling and its permission exit path;
+   - every model download URL;
+   - a real transcription of a sample through the plugin's own code with the bundled `whisper-cli`.
+4. Uploads the files as workflow artifacts. Pushing a `v*` tag also creates a GitHub release with both files attached. The tag must match the version in `src/manifest.json` and `package.json`:
 
 ```bash
 npm run updateVersion
@@ -122,4 +136,6 @@ git tag v0.1.1 && git push --tags
 
 ## License
 
-MIT. See [LICENSE](LICENSE). whisper.cpp is MIT and is invoked as an external program, not bundled.
+MIT. See [LICENSE](LICENSE).
+
+The `.jpl` bundles a `whisper-cli` binary built from [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (MIT, © The ggml authors). Its license ships next to it as `bin/whisper.cpp-LICENSE.txt`. Whisper models are downloaded from the whisper.cpp project's Hugging Face repository and are MIT-licensed by OpenAI.
