@@ -10,6 +10,9 @@ on:
 permissions:
   contents: write # needed to create the release on tag pushes
 
+env:
+  WHISPER_CPP_VERSION: v1.9.6
+
 jobs:
   build:
     runs-on: macos-latest
@@ -32,24 +35,70 @@ jobs:
           sw_vers
           xcodebuild -version
           swift --version
+          cmake --version | head -1
 
       - name: Build universal sat-helper
         run: bash helper/build.sh
+
+      - name: Cache whisper.cpp build
+        uses: actions/cache@v4
+        with:
+          path: helper/.build/whisper.cpp
+          key: whisper-cpp-${{ env.WHISPER_CPP_VERSION }}-${{ hashFiles('helper/build-whisper.sh') }}
+
+      - name: Build universal whisper-cli
+        run: bash helper/build-whisper.sh
 
       - uses: actions/setup-node@v4
         with:
           node-version: 20
           cache: npm
 
-      - name: Build plugin (.jpl with bundled helper)
+      - name: Build plugin (.jpl with bundled binaries)
         run: |
           npm ci --ignore-scripts
           npm run typecheck
           npm run dist
-          # Fail if the helper didn't make it into the archive.
-          tar -tf publish/*.jpl | tee /dev/stderr | grep -qx 'bin/sat-helper'
+          tar -tvf publish/*.jpl
+          for f in bin/sat-helper bin/whisper-cli bin/whisper.cpp-LICENSE.txt; do
+            tar -tf publish/*.jpl | grep -qx "$f" || { echo "::error::$f missing from .jpl"; exit 1; }
+          done
 
-      - name: Package standalone helper
+      - name: Smoke test sat-helper
+        run: bash scripts/ci/smoke-helper.sh src/bin/sat-helper
+
+      - name: Check model download URLs
+        run: |
+          OUT=$(mktemp -d)
+          npx tsc --outDir "$OUT" --module commonjs --target es2019 --skipLibCheck src/models.ts
+          for name in $(node -p "Object.keys(require('$OUT/models').MODELS).join(' ')"); do
+            url="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-$name.bin"
+            curl -sfIL -o /dev/null "$url" && echo "ok  $name" || { echo "::error::model URL unreachable: $url"; exit 1; }
+          done
+
+      - name: Cache test model
+        uses: actions/cache@v4
+        with:
+          path: .ci-models
+          key: ggml-tiny.en
+
+      - name: Smoke test transcription (bundled whisper-cli + plugin code)
+        run: |
+          mkdir -p .ci-models
+          [ -s .ci-models/ggml-tiny.en.bin ] || curl -sfL -o .ci-models/ggml-tiny.en.bin \
+            https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin
+          bash scripts/ci/smoke-whisper.sh .ci-models/ggml-tiny.en.bin \
+            helper/.build/whisper.cpp/src/samples/jfk.wav "ask not what your country"
+          if arch -x86_64 /usr/bin/true 2>/dev/null; then
+            arch -x86_64 src/bin/whisper-cli -m .ci-models/ggml-tiny.en.bin \
+              -f helper/.build/whisper.cpp/src/samples/jfk.wav -nt -np | grep -qi "country" \
+              || { echo "::error::x86_64 slice failed to transcribe"; exit 1; }
+            echo "x86_64 slice OK"
+          else
+            echo "Rosetta not available; skipping x86_64 slice run"
+          fi
+
+      - name: Package release files
         run: |
           mkdir -p release
           ditto -c -k --keepParent src/bin/sat-helper release/sat-helper-macos-universal.zip

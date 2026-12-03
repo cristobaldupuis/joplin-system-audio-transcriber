@@ -2,10 +2,10 @@
 // Loaded once into the panel iframe. setHtml() swaps the body content, so we use
 // event delegation and re-query the timer element on every tick.
 document.addEventListener('click', (event) => {
-	const target = event.target.closest('[data-action="toggle"]');
+	const target = event.target.closest('[data-action]');
 	if (!target) return;
-	target.disabled = true;
-	webviewApi.postMessage({ name: 'toggle' });
+	document.querySelectorAll('[data-action]').forEach(b => { b.disabled = true; });
+	webviewApi.postMessage({ name: target.dataset.action });
 });
 
 setInterval(() => {
