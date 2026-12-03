@@ -1,33 +1,29 @@
 import { spawn } from 'child_process';
 import { promises as fs } from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 
 export interface WhisperOptions {
 	cliPath: string;
 	modelPath: string;
 	language: string;
-}
-
-export async function assertWhisperConfigured(opts: WhisperOptions): Promise<void> {
-	if (!opts.cliPath) throw new Error('Set the whisper-cli path in Settings → System Audio Transcriber.');
-	if (!opts.modelPath) throw new Error('Set the Whisper model path in Settings → System Audio Transcriber.');
-	await fs.access(opts.cliPath).catch(() => {
-		throw new Error(`whisper-cli not found at ${opts.cliPath}. Install it with \`brew install whisper-cpp\` or fix the path in settings.`);
-	});
-	await fs.access(opts.modelPath).catch(() => {
-		throw new Error(`Whisper model not found at ${opts.modelPath}.`);
-	});
+	onProgress?: (fraction: number) => void;
 }
 
 /** Runs whisper-cli on a 16 kHz mono WAV and returns the cleaned transcript. */
 export async function transcribe(wavPath: string, opts: WhisperOptions): Promise<string> {
+	await fs.chmod(opts.cliPath, 0o755).catch(() => { /* not ours to chmod; spawn will report */ });
+
 	const outBase = path.join(path.dirname(wavPath), 'transcript');
+	const threads = Math.max(1, Math.min(8, os.cpus().length - 1));
 	const args = [
 		'-m', opts.modelPath,
 		'-f', wavPath,
 		'-l', opts.language,
+		'-t', String(threads),
 		'-nt', // no timestamps
-		'-np', // no progress/system prints
+		'-np', // no system prints
+		'-pp', // progress lines on stderr ("progress = 45%")
 		'-otxt',
 		'-of', outBase,
 	];
@@ -35,8 +31,13 @@ export async function transcribe(wavPath: string, opts: WhisperOptions): Promise
 	await new Promise<void>((resolve, reject) => {
 		const child = spawn(opts.cliPath, args, { stdio: ['ignore', 'ignore', 'pipe'] });
 		let stderr = '';
-		child.stderr.on('data', (d: Buffer) => { stderr = (stderr + d.toString()).slice(-8000); });
-		child.once('error', err => reject(new Error(`Could not run whisper-cli: ${err.message}`)));
+		child.stderr.on('data', (d: Buffer) => {
+			const text = d.toString();
+			stderr = (stderr + text).slice(-8000);
+			const matches = [...text.matchAll(/progress\s*=\s*(\d+)%/g)];
+			if (matches.length && opts.onProgress) opts.onProgress(Number(matches[matches.length - 1][1]) / 100);
+		});
+		child.once('error', err => reject(new Error(`Could not run whisper-cli at ${opts.cliPath}: ${err.message}`)));
 		child.once('exit', code => {
 			if (code === 0) resolve();
 			else reject(new Error(`whisper-cli exited with code ${code}.\n${stderr.trim()}`));

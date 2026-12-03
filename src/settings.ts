@@ -1,12 +1,14 @@
 import joplin from 'api';
-import { homedir } from 'os';
 import { SettingItemSubType, SettingItemType } from 'api/types';
+import { homedir } from 'os';
+import { DEFAULT_MODEL, MODELS } from './models';
 
 export const SECTION = 'systemAudioTranscriber';
 
 export interface Config {
-	whisperCliPath: string;
-	whisperModelPath: string;
+	model: string;
+	customModelPath: string;
+	whisperCliOverride: string;
 	language: string;
 	captureMic: boolean;
 	keepAudio: boolean;
@@ -17,27 +19,22 @@ export async function registerSettings(): Promise<void> {
 	await joplin.settings.registerSection(SECTION, {
 		label: 'System Audio Transcriber',
 		iconName: 'fas fa-microphone-alt',
-		description: 'Records system audio + microphone (macOS 13+) and transcribes it locally with whisper.cpp.',
+		description: 'Records system audio + microphone (macOS 13+) and transcribes it on this computer with whisper.cpp. The Whisper model is downloaded automatically the first time you record.',
 	});
 
+	const modelOptions: Record<string, string> = {};
+	for (const [key, { label }] of Object.entries(MODELS)) modelOptions[key] = label;
+
 	await joplin.settings.registerSettings({
-		whisperCliPath: {
+		model: {
 			section: SECTION,
 			public: true,
 			type: SettingItemType.String,
-			subType: SettingItemSubType.FilePath,
-			value: '/opt/homebrew/bin/whisper-cli',
-			label: 'whisper-cli path',
-			description: 'Absolute path to the whisper.cpp CLI. Homebrew (`brew install whisper-cpp`) installs it at /opt/homebrew/bin/whisper-cli on Apple Silicon, /usr/local/bin/whisper-cli on Intel.',
-		},
-		whisperModelPath: {
-			section: SECTION,
-			public: true,
-			type: SettingItemType.String,
-			subType: SettingItemSubType.FilePath,
-			value: '',
-			label: 'Whisper model path',
-			description: 'Absolute path to a ggml model file, e.g. ~/models/ggml-base.en.bin.',
+			isEnum: true,
+			options: modelOptions,
+			value: DEFAULT_MODEL,
+			label: 'Whisper model',
+			description: 'Downloaded once from Hugging Face (whisper.cpp project) the first time you record with it. Larger models are more accurate but slower.',
 		},
 		language: {
 			section: SECTION,
@@ -45,7 +42,7 @@ export async function registerSettings(): Promise<void> {
 			type: SettingItemType.String,
 			value: 'auto',
 			label: 'Language',
-			description: 'Language code passed to whisper-cli -l (e.g. en, es, fr), or "auto" to detect. English-only models (*.en.bin) ignore this.',
+			description: 'Language code (e.g. en, es, fr), or "auto" to detect. English-only models ignore this.',
 		},
 		captureMic: {
 			section: SECTION,
@@ -54,6 +51,26 @@ export async function registerSettings(): Promise<void> {
 			value: true,
 			label: 'Also record the microphone',
 			description: 'Mix your microphone into the recording. Use headphones to avoid capturing speaker output twice.',
+		},
+		whisperModelPath: {
+			section: SECTION,
+			public: true,
+			advanced: true,
+			type: SettingItemType.String,
+			subType: SettingItemSubType.FilePath,
+			value: '',
+			label: 'Custom model file',
+			description: 'Optional. Path to your own ggml model file; overrides "Whisper model".',
+		},
+		whisperCliPath: {
+			section: SECTION,
+			public: true,
+			advanced: true,
+			type: SettingItemType.String,
+			subType: SettingItemSubType.FilePath,
+			value: '',
+			label: 'Custom whisper-cli',
+			description: 'Optional. Leave empty to use the whisper-cli bundled with the plugin.',
 		},
 		keepAudio: {
 			section: SECTION,
@@ -71,19 +88,21 @@ export async function registerSettings(): Promise<void> {
 			type: SettingItemType.String,
 			subType: SettingItemSubType.FilePath,
 			value: '',
-			label: 'Capture helper path override',
-			description: 'Leave empty to use the sat-helper binary bundled with the plugin. Set to a locally built binary for development.',
+			label: 'Custom capture helper',
+			description: 'Optional. Leave empty to use the sat-helper bundled with the plugin. For development.',
 		},
 	});
 }
 
 export async function getConfig(): Promise<Config> {
 	const v = await joplin.settings.values([
-		'whisperCliPath', 'whisperModelPath', 'language', 'captureMic', 'keepAudio', 'helperPathOverride',
+		'model', 'whisperModelPath', 'whisperCliPath', 'language', 'captureMic', 'keepAudio', 'helperPathOverride',
 	]);
+	const model = String(v.model || DEFAULT_MODEL);
 	return {
-		whisperCliPath: String(v.whisperCliPath || '').trim(),
-		whisperModelPath: expandHome(String(v.whisperModelPath || '').trim()),
+		model: MODELS[model] ? model : DEFAULT_MODEL,
+		customModelPath: expandHome(String(v.whisperModelPath || '').trim()),
+		whisperCliOverride: expandHome(String(v.whisperCliPath || '').trim()),
 		language: String(v.language || 'auto').trim() || 'auto',
 		captureMic: v.captureMic !== false,
 		keepAudio: v.keepAudio === true,
