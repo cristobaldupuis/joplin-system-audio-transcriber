@@ -49,7 +49,8 @@ cp "$WORK/src/LICENSE" "$OUT_DIR/whisper.cpp-LICENSE.txt"
 
 lipo -info "$OUT_DIR/whisper-cli"
 # Fail if anything other than system libraries/frameworks is linked.
-if otool -L "$OUT_DIR/whisper-cli" | tail -n +2 | grep -v -E '^\s*/(usr/lib|System/Library)/' | grep -q .; then
+# (Dependency lines are indented; per-architecture header lines are not.)
+if otool -L "$OUT_DIR/whisper-cli" | grep -E '^[[:space:]]' | grep -v -E '^[[:space:]]+/(usr/lib|System/Library)/' | grep -q .; then
   echo "whisper-cli links non-system libraries:" >&2
   otool -L "$OUT_DIR/whisper-cli" >&2
   exit 1
